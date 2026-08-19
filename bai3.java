@@ -1,37 +1,37 @@
-package com.example.springai.service;
+package com.example.service;
 
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.reader.markdown.MarkdownDocumentReader;
+import org.springframework.ai.transformer.splitter.TokenTextSplitter;
+import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
+
 import java.util.List;
 
 @Service
-public class EtlService {
+public class DocumentIngestionService {
 
-    private final ChatClient chatClient;
+    @Autowired
+    private VectorStore vectorStore;
 
-    public EtlService(ChatClient.Builder chatClientBuilder) {
-        this.chatClient = chatClientBuilder.build();
-    }
+    public void ingest(Resource resource) {
+        // 1. Đọc tài liệu Markdown quy trình CRM
+        MarkdownDocumentReader reader = new MarkdownDocumentReader(resource);
+        List<Document> rawDocs = reader.read();
 
-    public record Transaction(String date, String merchant, Double amount, String category) {}
-    public record FinancialReport(String consumerName, List<Transaction> transactions, Double totalSpent) {}
+        // 2. Cấu hình TokenTextSplitter tối ưu:
+        // - defaultChunkSize = 800 tokens: Đủ rộng để giữ trọn vẹn ngữ cảnh quy trình điều khoản CRM.
+        // - minChunkSizeChars = 150: Loại bỏ các đoạn rác/nhiễu quá ngắn.
+        // - minChunkLengthToEmbed = 10: Đảm bảo văn bản có đủ nội dung trước khi tạo vector embedding.
+        // - maxNumChunks = 10000: Đảm bảo xử lý toàn bộ tài liệu 10,000 từ không bị giới hạn cắt ngang.
+        // - keepSeparator = true: Giữ nguyên cấu trúc định dạng Markdown.
+        // Tham số Overlap được tính toán ở mức 150-200 tokens (khoảng 15-20% chunkSize).
+        TokenTextSplitter splitter = new TokenTextSplitter(800, 150, 10, 10000, true);
+        List<Document> splitDocs = splitter.apply(rawDocs);
 
-    public FinancialReport extractFinancialData(String unstructuredText) {
-        String promptText = """
-                Trích xuất thông tin giao dịch tài chính từ đoạn văn bản thô sau đây.
-                Phân loại danh mục cho từng giao dịch (ví dụ: Ăn uống, Di chuyển, Mua sắm).
-                Tính tổng số tiền đã chi tiêu.
-                
-                Văn bản thô:
-                {text}
-                """;
-
-        return chatClient.prompt()
-                .user(userSpec -> userSpec
-                        .text(promptText)
-                        .param("text", unstructuredText))
-                .call()
-                .entity(new ParameterizedTypeReference<FinancialReport>() {});
+        // 3. Lưu danh sách các chunk đã tối ưu vào Vector Store
+        vectorStore.accept(splitDocs);
     }
 }
